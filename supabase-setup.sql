@@ -1,4 +1,4 @@
--- Hybrid Cup: one table of JSON documents, readable and writable by anyone with the link.
+-- Jersey City Cup: one table of JSON documents, readable and writable by anyone with the link.
 create table if not exists public.docs (
   id         text primary key,          -- "cup/config", "matches/r1-1", ...
   data       jsonb not null default '{}'::jsonb,

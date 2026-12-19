@@ -1,4 +1,4 @@
-# Hybrid Cup
+# Jersey City Cup
 
 Live scoreboard for an EA FC night: a 1v1 league with rotating-partner 2v2s, finals, and awards.
 

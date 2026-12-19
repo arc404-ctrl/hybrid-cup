@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0A0E19">
-<meta name="description" content="Live scoreboard for our 5-player EA FC Hybrid Cup night.">
+<meta name="description" content="Live scoreboard for our 4- or 5-player EA FC Hybrid Cup night.">
 <title>Hybrid Cup</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -385,22 +385,39 @@ input::placeholder{color:var(--mute)}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js"></script>
 <script>
 /* ================= data ================= */
-const L = ["A","B","C","D","E"];
-// [1v1 #1, 1v1 #2, 2v2 [home pair, away pair], sits out the 2v2]  — indices into A..E
-const SCHED = [
-  [[1,4],[2,3],[[1,3],[0,4]],2],
-  [[0,2],[3,4],[[2,4],[0,1]],3],
-  [[1,3],[0,4],[[0,3],[1,2]],4],
-  [[2,4],[0,1],[[1,4],[2,3]],0],
-  [[0,3],[1,2],[[0,2],[3,4]],1],
-];
-const GROUP = [];
-SCHED.forEach(([m1,m2,x,c],i)=>{
-  const r=i+1;
-  GROUP.push({id:`r${r}-1`,type:"solo",round:r,slot:"1v1 Match 1",home:[m1[0]],away:[m1[1]]});
-  GROUP.push({id:`r${r}-2`,type:"solo",round:r,slot:"1v1 Match 2",home:[m2[0]],away:[m2[1]]});
-  GROUP.push({id:`r${r}-x`,type:"chaos",round:r,slot:"2v2 Match",home:x[0],away:x[1],comm:c});
-});
+// Two formats. Each round: [1v1 #1, 1v1 #2, 2v2 [home pair, away pair] or null, sits out the 2v2 or null] — indices into the letters
+const FORMATS = {
+  // 5 players: 5 rounds, every round ends in a 2v2 with one player sitting out
+  5: {n:5, word:"five", letters:["A","B","C","D","E"], chaosWin:2, sched:[
+    [[1,4],[2,3],[[1,3],[0,4]],2],
+    [[0,2],[3,4],[[2,4],[0,1]],3],
+    [[1,3],[0,4],[[0,3],[1,2]],4],
+    [[2,4],[0,1],[[1,4],[2,3]],0],
+    [[0,3],[1,2],[[0,2],[3,4]],1],
+  ]},
+  // 4 players, "Home & Away": a 1v1 home and away against each friend, every round has all four in a 1v1,
+  // and rounds 2, 4 and 6 end in a 2v2 for all four (each friend is your teammate once)
+  4: {n:4, word:"four", letters:["A","B","C","D"], chaosWin:3, sched:[
+    [[0,1],[2,3],null,null],
+    [[0,2],[1,3],[[0,3],[1,2]],null],
+    [[0,3],[1,2],null,null],
+    [[1,0],[3,2],[[0,2],[1,3]],null],
+    [[2,0],[3,1],null,null],
+    [[3,0],[2,1],[[0,1],[2,3]],null],
+  ]},
+};
+let FMT, L, SCHED, GROUP;
+function buildFormat(size){
+  FMT = FORMATS[size] || FORMATS[4];
+  L = FMT.letters; SCHED = FMT.sched; GROUP = [];
+  SCHED.forEach(([m1,m2,x,c],i)=>{
+    const r=i+1;
+    GROUP.push({id:`r${r}-1`,type:"solo",round:r,slot:"1v1 Match 1",home:[m1[0]],away:[m1[1]]});
+    GROUP.push({id:`r${r}-2`,type:"solo",round:r,slot:"1v1 Match 2",home:[m2[0]],away:[m2[1]]});
+    if(x) GROUP.push({id:`r${r}-x`,type:"chaos",round:r,slot:"2v2 Match",home:x[0],away:x[1],comm:c});
+  });
+}
+const four = () => FMT.n===4;
 const KO_IDS = ["spoon","semi","final"];
 
 const CLUB_GROUPS = [
@@ -422,14 +439,16 @@ function canonClub(raw){
 }
 const FORFEITS = ["Buys the next round of snacks & drinks","Aux privileges revoked for the rest of the night","Winner names the loser's fantasy team for a week","Fetches drinks for everyone until the Grand Final ends","Commentates the Grand Final in a terrible accent"];
 
-const DEFAULT_CFG = {players:["","","","",""], solo:4, chaos:3, finalHalf:6, twoMode:"points", skipSemi:false, bracket:null};
+// players always keeps five name slots; 4-player mode uses the first four
+const DEFAULT_CFG = {size:4, players:["","","","",""], solo:4, chaos:3, finalHalf:6, twoMode:"points", skipSemi:false, bracket:null};
 
 const ICON_PLUS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`;
 const ICON_MINUS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>`;
 
 /* ================= state ================= */
 let CFG = {...DEFAULT_CFG};
-let M = {};               // match docs by id
+buildFormat(CFG.size);
+let M = {};              // match docs by id
 let tab = "play";
 let drafts = {};          // unsaved scores {h,a,pens}
 const editing = {};       // id -> base `at` when an edit/entry was opened
@@ -452,8 +471,9 @@ const esc = s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":
 const nm = i => (CFG.players[i]||"").trim() || `Player ${L[i]}`;
 const sideNames = arr => arr.map(nm).join(" & ");
 const pick = a => a[Math.floor(Math.random()*a.length)];
+const shuffleActive = () => [...shuffle(CFG.players.slice(0,FMT.n)), ...CFG.players.slice(FMT.n)];
 function shuffle(a){a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
-const namesBlank = () => CFG.players.every(p=>!(p||"").trim());
+const namesBlank = () => CFG.players.slice(0,FMT.n).every(p=>!(p||"").trim());
 const clock = t => { try{ return new Date(t).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}); }catch(e){ return ""; } };
 const saveDrafts = () => { try{ sessionStorage.setItem("hc-drafts", JSON.stringify(drafts)); }catch(e){} };
 const announce = msg => { const s=$("#sr"); s.textContent=""; setTimeout(()=>s.textContent=msg, 30); };
@@ -494,7 +514,7 @@ function patchMatch(id, patch){
   writeDoc("matches/"+id, next);
 }
 function setMatch(id, body){ if(body){ M[id]=body; } else { delete M[id]; } render(); writeDoc("matches/"+id, body||null); }
-function patchCfg(patch){ CFG = {...CFG, ...patch}; render(); writeDoc("cup/config", CFG); }
+function patchCfg(patch){ CFG = {...CFG, ...patch}; buildFormat(CFG.size); render(); writeDoc("cup/config", CFG); }
 
 function setSync(){
   const el=$("#sync"), t=$("#syncTxt");
@@ -525,6 +545,8 @@ let loadErr = false, everLive = false;
 function applyDoc(id, data){
   if(id==="cup/config"){
     CFG = data ? {...DEFAULT_CFG, ...data, players:[...(data.players||DEFAULT_CFG.players)]} : {...DEFAULT_CFG};
+    while(CFG.players.length<5) CFG.players.push("");
+    buildFormat(CFG.size);
   } else if(id.startsWith("matches/")){
     const mid = id.slice(8);
     if(data){ M[mid] = {...data}; }
@@ -576,7 +598,7 @@ function winnerSide(m){ const r=result(m); if(!r) return null; if(r.h>r.a) retur
 const groupDone = () => GROUP.every(m=>isDone(m.id));
 const anyResult = () => Object.values(M).some(d=>d&&d.done);
 const koStarted = () => KO_IDS.some(isDone);
-const tiebreakText = () => `Goal difference${CFG.twoMode==="points"?" (1v1 + 2v2 combined)":""}, then head-to-head 1v1 results among the tied players, then goals scored. Still level? Settle it with a penalty shootout.`;
+const tiebreakText = () => `Goal difference${CFG.twoMode==="points"?" (1v1 + 2v2 combined)":""}, then head-to-head 1v1 results among the tied players${four()?" (both legs)":""}, then goals scored. Still level? Settle it with a penalty shootout.`;
 
 function standings(){
   const S = L.map((_,i)=>({i,p:0,w:0,d:0,l:0,gf:0,ga:0,pts:0,soloPts:0,chaosPts:0,tp:0,tgf:0,tga:0,tw:0,form:[]}));
@@ -590,9 +612,9 @@ function standings(){
         if(m.type==="solo"){
           const pts = res==="W"?3:res==="D"?1:0;
           s.p++; s[res.toLowerCase()]++; s.gf+=f; s.ga+=a; s.pts+=pts; s.soloPts+=pts; s.form.push(res);
-          h2h[i+"-"+(pl===m.home?m.away:m.home)[0]]=pts;
+          const hk=i+"-"+(pl===m.home?m.away:m.home)[0]; h2h[hk]=(h2h[hk]||0)+pts;
         } else {
-          const pts = res==="W"?2:res==="D"?1:0;
+          const pts = res==="W"?FMT.chaosWin:res==="D"?1:0;
           s.tp+=pts; s.tgf+=f; s.tga+=a; if(res==="W") s.tw++;
           if(CFG.twoMode==="points"){ s.p++; s[res.toLowerCase()]++; s.gf+=f; s.ga+=a; s.pts+=pts; s.chaosPts+=pts; s.form.push(res); }
         }
@@ -620,17 +642,24 @@ function standings(){
   return {table,tag};
 }
 
-function seedFromTable(){ const o=standings().table.map(s=>s.i); return {top:o[0],second:o[1],semi:[o[1],o[2]],spoon:[o[3],o[4]]}; }
+// 5 players: spoon is 4th v 5th. 4 players: spoon is 4th v the Semi loser (or 3rd, if the Semi is skipped)
+function seedFromTable(){ const o=standings().table.map(s=>s.i); return {top:o[0],second:o[1],third:o[2],semi:[o[1],o[2]],spoon:four()?[o[3]]:[o[3],o[4]]}; }
 function bracket(){ return CFG.bracket || seedFromTable(); }
 function finalsDefs(){
   const b = bracket();
-  const spoon = {id:"spoon",type:"ko",label:"Play-off",slot:"The Wooden Spoon",home:[b.spoon[0]],away:[b.spoon[1]],note:`4th vs 5th · ${CFG.solo}-min halves · loser takes the forfeit`};
-  const semi  = {id:"semi",type:"ko",label:"Knockout",slot:"Semi-Final",home:[b.semi[0]],away:[b.semi[1]],note:`2nd vs 3rd · ${CFG.solo}-min halves · winner faces ${nm(b.top)} in the Grand Final`};
-  let finalAway = null;
+  const semi  = {id:"semi",type:"ko",label:"Knockout",slot:"Semi-Final",home:[b.semi[0]],away:[b.semi[1]],note:`2nd vs 3rd · ${CFG.solo}-min halves · winner faces ${nm(b.top)} in the Grand Final${four()?" · loser drops into the Wooden Spoon":""}`};
+  const sw = CFG.skipSemi ? null : winnerSide(semi);
+  let finalAway = null, spoonAway = null;
   if(CFG.skipSemi) finalAway=[b.second];
-  else { const w=winnerSide(semi); if(w) finalAway = w==="h"?semi.home:semi.away; }
-  const fin = {id:"final",type:"ko",label:"Knockout",slot:"Grand Final",home:[b.top],away:finalAway,note:`${CFG.finalHalf}-min halves · Extra Time + Penalties on · the other three on live commentary`};
-  return CFG.skipSemi ? [spoon,fin] : [spoon,semi,fin];
+  else if(sw) finalAway = sw==="h"?semi.home:semi.away;
+  if(!four()) spoonAway=[b.spoon[1]];
+  else if(CFG.skipSemi) spoonAway=[b.third];
+  else if(sw) spoonAway = sw==="h"?semi.away:semi.home;
+  const spoonNote = four() ? (CFG.skipSemi?"4th vs 3rd":"4th vs the Semi-Final loser") : "4th vs 5th";
+  const spoon = {id:"spoon",type:"ko",label:"Play-off",slot:"The Wooden Spoon",home:[b.spoon[0]],away:spoonAway,awayLabel:"Semi-final loser",note:`${spoonNote} · ${CFG.solo}-min halves · loser takes the forfeit`};
+  const fin = {id:"final",type:"ko",label:"Knockout",slot:"Grand Final",home:[b.top],away:finalAway,awayLabel:"Semi-final winner",note:`${CFG.finalHalf}-min halves · Extra Time + Penalties on · the other ${four()?"two":"three"} on live commentary`};
+  if(CFG.skipSemi) return [spoon,fin];
+  return four() ? [semi,spoon,fin] : [spoon,semi,fin];
 }
 function queue(){ return CFG.bracket ? [...GROUP, ...finalsDefs()] : GROUP; }
 function nextMatch(){ return queue().find(m=>!isDone(m.id) && m.away) || null; }
@@ -638,7 +667,7 @@ function champion(){ const f=finalsDefs().find(m=>m.id==="final"); const w=f&&f.
 function bracketStale(){
   if(!CFG.bracket) return false;
   const s=seedFromTable(), b=CFG.bracket;
-  return s.top!==b.top || s.second!==b.second || s.semi.join()!==b.semi.join() || s.spoon.join()!==b.spoon.join();
+  return s.top!==b.top || s.second!==b.second || s.semi.join()!==b.semi.join() || s.spoon.join()!==b.spoon.join() || (four() && s.third!==b.third);
 }
 function findMatch(id){ return GROUP.find(m=>m.id===id) || finalsDefs().find(m=>m.id===id); }
 
@@ -776,13 +805,13 @@ function clubSlot(m, d, side, done){
 function fixtureRow(m, cur){
   if(open[m.id]) return `<li class="fx-open">${matchCard(m,{row:true})}</li>`;
   const d=M[m.id], w=winnerSide(m);
-  const nameHtml = side => { const arr=side==="h"?m.home:m.away; return arr ? `<span class="${w===side?"w":""}">${esc(sideNames(arr))}</span>` : `<span class="vs">Semi-final winner</span>`; };
+  const nameHtml = side => { const arr=side==="h"?m.home:m.away; return arr ? `<span class="${w===side?"w":""}">${esc(sideNames(arr))}</span>` : `<span class="vs">${esc(m.awayLabel||"Semi-final winner")}</span>`; };
   const score = d&&d.done ? `<span class="fx-score">${d.h|0}–${d.a|0}${d.pens?"<small class=\"note\"> p</small>":""}</span>` : `<span class="fx-score tbd">–</span>`;
   let act="";
   if(cur) act=`<span class="now">Playing now</span>`;
   else if(readOnly || !canEditMatch(m)) act="";
   else act=`<button class="btn ghost sm" data-act="openrow" data-id="${m.id}">${d&&d.done?"Edit":"Enter result"}</button>`;
-  const extra = m.type==="chaos" ? `<small>${esc(nm(m.comm))} sits out</small>` : (d&&d.done&&(d.hClub||d.aClub)?`<small>${esc(d.hClub||"?")} vs ${esc(d.aClub||"?")}</small>`:"");
+  const extra = m.type==="chaos" ? `<small>${m.comm!=null?`${esc(nm(m.comm))} sits out`:"All four play"}</small>` : (d&&d.done&&(d.hClub||d.aClub)?`<small>${esc(d.hClub||"?")} vs ${esc(d.aClub||"?")}</small>`:"");
   return `<li class="fx">${kindLabel(m)}<span class="fx-names">${nameHtml("h")} <span class="vs">vs</span> ${nameHtml("a")}${extra}</span>${score}${act}</li>`;
 }
 
@@ -816,13 +845,20 @@ function finaleBlock(){
     <button class="btn" style="margin-top:16px" data-act="goto" data-tab="awards">See all awards</button></div>`;
 }
 
+function roundNote(k){
+  const [,,x,c] = SCHED[k];
+  if(!four()) return `${nm(c)} sits out the 2v2`;
+  const leg = k<SCHED.length/2 ? "First legs" : "Return legs";
+  return x ? `${leg} · 2v2 for all four` : leg;
+}
+
 function viewPlay(){
   const nx = nextMatch(), done = GROUP.filter(m=>isDone(m.id)).length;
   const champ = champion();
   let html = `<section>${progressBar(nx)}
-    <div class="progress-meta"><span><span class="num">${done}</span> of 15 group games played${CFG.bracket?` · finals ${finalsDefs().filter(m=>isDone(m.id)).length} of ${finalsDefs().length}`:""}</span></div></section>`;
+    <div class="progress-meta"><span><span class="num">${done}</span> of ${GROUP.length} group games played${CFG.bracket?` · finals ${finalsDefs().filter(m=>isDone(m.id)).length} of ${finalsDefs().length}`:""}</span></div></section>`;
   if(namesBlank()){
-    html += `<div class="firstrun"><h2>Name the five</h2><p class="lede">Enter everyone and draw letters before kickoff — the letters decide who plays whom.</p><button class="btn primary" style="margin-top:14px" data-act="goto" data-tab="setup">Go to Setup</button></div>`;
+    html += `<div class="firstrun"><h2>Name the ${FMT.word}</h2><p class="lede">Enter everyone and draw letters before kickoff — the letters decide who plays whom.</p><button class="btn primary" style="margin-top:14px" data-act="goto" data-tab="setup">Go to Setup</button></div>`;
   }
   if(champ){
     html += finaleBlock();
@@ -836,10 +872,10 @@ function viewPlay(){
   } else if(groupDone() && !CFG.bracket) {
     html += `<section><h2>Group stage complete</h2><p class="lede">Lock the bracket to start the finals.</p><button class="btn primary" style="margin-top:12px" data-act="lock">Lock bracket</button></section>`;
   }
-  for(let r=1;r<=5;r++){
+  for(let r=1;r<=SCHED.length;r++){
     const ms = GROUP.filter(m=>m.round===r);
     const rd = ms.every(m=>isDone(m.id));
-    html += `<section class="round"><div class="round-h"><h3>Round ${r}</h3><span class="note">${rd?"Complete · ":""}${esc(nm(SCHED[r-1][3]))} sits out the 2v2</span></div>
+    html += `<section class="round"><div class="round-h"><h3>Round ${r}</h3><span class="note">${rd?"Complete · ":""}${esc(roundNote(r-1))}</span></div>
       <ul class="fixtures">${ms.map(m=>fixtureRow(m, nx&&nx.id===m.id&&!champ)).join("")}</ul></section>`;
   }
   if(CFG.bracket){
@@ -952,7 +988,7 @@ function viewTable(){
     <td class="pts">${s.pts}${tp?`<span class="split">${s.soloPts}+${s.chaosPts}</span>`:""}</td></tr>`).join("");
   let html = `<section><h2>League table</h2><p class="lede">${tp?"1v1 and 2v2 points combined.":"1v1 league only — the 2v2s count toward the Tag-Team Trophy below."}${showZones?"":" Positions mean something once everyone has played."}</p>
     <div class="tblwrap"><table><thead><tr><th>#</th><th class="l">Player</th><th>P</th><th class="xs-hide">W</th><th class="xs-hide">D</th><th class="xs-hide">L</th><th class="xs-hide">Goals</th><th>GD</th><th class="xs-hide">Form</th><th>Pts</th></tr></thead><tbody>${rows}</tbody></table></div>
-    ${showZones?`<div class="legend"><span><i style="background:var(--gold)"></i>1st — bye to the Grand Final</span><span><i style="background:var(--chalk)"></i>2nd &amp; 3rd — ${CFG.skipSemi?"2nd goes straight to the Final":"Semi-Final"}</span><span><i style="background:var(--loss)"></i>4th &amp; 5th — Wooden Spoon</span></div>`:""}
+    ${showZones?`<div class="legend"><span><i style="background:var(--gold)"></i>1st — bye to the Grand Final</span><span><i style="background:var(--chalk)"></i>2nd &amp; 3rd — ${CFG.skipSemi?"2nd goes straight to the Final":"Semi-Final"}</span><span><i style="background:var(--loss)"></i>${four()?`4th — Wooden Spoon v the ${CFG.skipSemi?"3rd-placed player":"Semi loser"}`:"4th &amp; 5th — Wooden Spoon"}</span></div>`:""}
     <p class="lede" style="font-size:13px">${tp?"Pts shows 1v1 + 2v2. ":""}Tiebreakers: ${esc(tiebreakText())}</p></section>`;
   if(!tp){
     html += `<section><h2 style="color:var(--chaos)">Tag-Team Trophy</h2><p class="lede">The winner may ban one club for their finals opponent.</p>
@@ -978,10 +1014,10 @@ function viewFinals(){
   for(const m of fs){
     if(!CFG.bracket){
       html += `<article class="provisional"><div class="match-head">${kindLabel(m)}<h3>${esc(m.slot)}</h3><span class="meta">Provisional</span></div>
-        <div class="row" style="gap:10px 14px"><span class="team-id">${teamNames(m.home)}</span><span class="muted">vs</span><span class="team-id">${m.away?teamNames(m.away):`<span class="muted">Semi-final winner</span>`}</span></div><p class="note" style="margin:10px 0 0">${esc(m.note)}</p></article>`;
+        <div class="row" style="gap:10px 14px"><span class="team-id">${teamNames(m.home)}</span><span class="muted">vs</span><span class="team-id">${m.away?teamNames(m.away):`<span class="muted">${esc(m.awayLabel)}</span>`}</span></div><p class="note" style="margin:10px 0 0">${esc(m.note)}</p></article>`;
     } else if(!m.away){
       html += `<article class="provisional"><div class="match-head">${kindLabel(m)}<h3>${esc(m.slot)}</h3><span class="meta">Waiting on the Semi</span></div>
-        <div class="row" style="gap:10px 14px"><span class="team-id">${teamNames(m.home)}</span><span class="muted">vs</span><span class="muted">Semi-final winner</span></div><p class="note" style="margin:10px 0 0">${esc(m.note)}</p></article>`;
+        <div class="row" style="gap:10px 14px"><span class="team-id">${teamNames(m.home)}</span><span class="muted">vs</span><span class="muted">${esc(m.awayLabel)}</span></div><p class="note" style="margin:10px 0 0">${esc(m.note)}</p></article>`;
     } else {
       html += `<div>${matchCard(m)}`;
       if(m.id==="spoon"){
@@ -1000,46 +1036,54 @@ function viewFinals(){
 function viewRules(){
   const pn = arr=>arr.map(i=>`<b>${esc(nm(i))}</b>`).join(" &amp; ");
   const tp = CFG.twoMode==="points";
+  const f4 = four();
   const sched = SCHED.map(([a,b,x,c],i)=>`<li><span class="r">${i+1}</span>
     <span class="m"><span class="kind solo">1v1</span><span>${pn([a[0]])} v ${pn([a[1]])}</span></span>
     <span class="m"><span class="kind solo">1v1</span><span>${pn([b[0]])} v ${pn([b[1]])}</span></span>
-    <span class="m"><span class="kind chaos">2v2</span><span>${pn(x[0])} v ${pn(x[1])}</span></span>
-    <span class="out">${esc(nm(c))} sits out the 2v2</span></li>`).join("");
+    ${x?`<span class="m"><span class="kind chaos">2v2</span><span>${pn(x[0])} v ${pn(x[1])}</span></span>`:""}
+    <span class="out">${esc(roundNote(i))}</span></li>`).join("");
+  const nights = f4 ? `
+        <li><b>6 rounds.</b> Each round is two 1v1s, and rounds 2, 4 and 6 end with a 2v2 for all four.</li>
+        <li><b>Everyone plays 9 games:</b> a home and away 1v1 against each friend, and a 2v2 with each friend as your teammate once.</li>
+        <li><b>Short waits:</b> everyone plays a 1v1 every round, and nobody sits out a 2v2.</li>` : `
+        <li><b>5 rounds.</b> Each round is two 1v1s, then one 2v2.</li>
+        <li><b>Everyone plays 8 games:</b> a 1v1 against each friend, and a 2v2 with each friend as your teammate once.</li>
+        <li><b>Short waits:</b> nobody sits out more than two games in a row.</li>`;
+  const nSolo = f4 ? "six" : "four";
   return `<section><h2>Rulebook</h2><p class="lede">Everything for tonight on one screen.</p>
   <div class="rules">
     <div class="card"><h3>The night</h3>
-      <ul class="facts">
-        <li><b>5 rounds.</b> Each round is two 1v1s, then one 2v2.</li>
-        <li><b>Everyone plays 8 games:</b> a 1v1 against each friend, and a 2v2 with each friend as your teammate once.</li>
-        <li><b>Short waits:</b> nobody sits out more than two games in a row.</li>
+      <ul class="facts">${nights}
         <li><b>Halves:</b> ${CFG.solo} min for 1v1s, ${CFG.chaos} min for 2v2s, ${CFG.finalHalf} min for the Grand Final.</li>
       </ul></div>
     <div class="card"><h3>Points</h3>
       <table class="ptsgrid"><thead><tr><th></th><th>Win</th><th>Draw</th><th>Loss</th></tr></thead><tbody>
         <tr><td>1v1</td><td>3</td><td>1</td><td>0</td></tr>
-        <tr><td>2v2<small>each player</small></td><td>2</td><td>1</td><td>0</td></tr>
+        <tr><td>2v2<small>each player</small></td><td>${FMT.chaosWin}</td><td>1</td><td>0</td></tr>
       </tbody></table>
       <p class="after">${tp?"<b>2v2 points count in the league table</b>, so a good teammate night can swing it.":"<b>2v2 points go to the Tag-Team Trophy</b>, separate from the league. The winner may ban one club for their finals opponent."}</p>
       <p class="after" style="margin-bottom:6px"><b>Level on points?</b> Decided in this order:</p>
       <ol class="steps">
         <li><b>Goal difference</b>${tp?" — 1v1 and 2v2 combined":""}</li>
-        <li><b>Head-to-head</b> — 1v1 results between the tied players</li>
+        <li><b>Head-to-head</b> — 1v1 results between the tied players${f4?", both legs added up":""}</li>
         <li><b>Goals scored</b></li>
         <li><b>Penalty shootout</b> if still level</li>
       </ol></div>
     <div class="card"><h3>Clubs</h3>
       <ul class="facts">
-        <li><b>1v1s: no repeats.</b> Use a different club in each of your four 1v1s. Choose it on the match card — clubs you've already used are greyed out.</li>
+        <li><b>1v1s: no repeats.</b> Use a different club in each of your ${nSolo} 1v1s. Choose it on the match card — clubs you've already used are greyed out.</li>
         <li><b>2v2s and finals:</b> any club, repeats allowed.</li>
         <li><b>Not in the list?</b> Pick “Other club…” and type it.</li>
       </ul></div>
     <div class="card"><h3>Schedule</h3><ul class="sched">${sched}</ul></div>
     <div class="card"><h3>Finals</h3>
       <p class="after" style="margin:0 0 10px">After the last group game the bracket locks from the table. Played in this order:</p>
-      <ol class="steps">
-        <li><b>Wooden Spoon</b> — 4th v 5th. The loser takes a light forfeit.</li>
+      <ol class="steps">${f4 ? `
         ${CFG.skipSemi?"":`<li><b>Semi-Final</b> — 2nd v 3rd. 1st place gets a bye.</li>`}
-        <li><b>Grand Final</b> — 1st v ${CFG.skipSemi?"2nd (Semi skipped tonight)":"the Semi winner"}. ${CFG.finalHalf}-min halves, Extra Time and penalties on, the other three on commentary.</li>
+        <li><b>Wooden Spoon</b> — 4th v ${CFG.skipSemi?"3rd":"the Semi loser"}. The loser takes a light forfeit.</li>` : `
+        <li><b>Wooden Spoon</b> — 4th v 5th. The loser takes a light forfeit.</li>
+        ${CFG.skipSemi?"":`<li><b>Semi-Final</b> — 2nd v 3rd. 1st place gets a bye.</li>`}`}
+        <li><b>Grand Final</b> — 1st v ${CFG.skipSemi?"2nd (Semi skipped tonight)":"the Semi winner"}. ${CFG.finalHalf}-min halves, Extra Time and penalties on, the other ${f4?"two":"three"} on commentary.</li>
       </ol></div>
   </div></section>`;
 }
@@ -1049,7 +1093,9 @@ function viewSetup(){
   const seg=(key,opts,dis)=>`<div class="seg">${opts.map(([v,l])=>`<button data-act="cfg" data-key="${key}" data-val="${v}" aria-pressed="${String(CFG[key])===String(v)}" ${dis?"disabled":""}>${l}</button>`).join("")}</div>
     ${pendingCfg&&pendingCfg.key===key?`<div class="confirm">${esc(pendingCfg.msg)} <button class="btn danger sm" data-act="cfg-yes">Change it</button><button class="btn ghost sm" data-act="cfg-no">Keep</button></div>`:""}`;
   return `<section><h2>Setup</h2><p class="lede">Names, letters and house settings. Changes sync to everyone.</p>
-  <div class="card" style="margin-top:14px"><h3>The five</h3><p class="note" style="margin:6px 0 0">Enter everyone, then shuffle so letters are random. Letters fix who plays whom.</p>
+  <div class="card" style="margin-top:14px"><h3>Format</h3><p class="note" style="margin:6px 0 10px">${four()?"4 players: home and away 1v1s, three 2v2s for all four, then Semi, Wooden Spoon and Grand Final.":"5 players: one 1v1 against each friend, five 2v2s with one player sitting out each, then Wooden Spoon, Semi and Grand Final."}${any?" Switching wipes all results.":""}</p>
+    ${seg("size",[[4,"4 players"],[5,"5 players"]],readOnly)}</div>
+  <div class="card" style="margin-top:12px"><h3>The ${FMT.word}</h3><p class="note" style="margin:6px 0 0">Enter everyone, then shuffle so letters are random. Letters fix who plays whom.</p>
     <div class="names">${L.map((l,i)=>`<label><span class="lt">${l}</span><input type="text" id="name-${l}" data-idx="${i}" value="${esc(CFG.players[i]||"")}" placeholder="Player ${l}" maxlength="18" autocomplete="off" ${readOnly?"disabled":""}></label>`).join("")}</div>
     ${readOnly?"":`<div class="row" style="margin-top:12px"><button class="btn" data-act="shuffle">Shuffle letters</button>${any?`<span class="note">Results exist — shuffling reassigns them.</span>`:""}</div>`}
     ${confirmShuffle?`<div class="confirm">Results are already in. Shuffle anyway? <button class="btn danger sm" data-act="shuffle-yes">Shuffle</button><button class="btn ghost sm" data-act="shuffle-no">Keep letters</button></div>`:""}
@@ -1059,37 +1105,50 @@ function viewSetup(){
     <div class="opt"><div class="k">2v2 half length</div><div class="d">Drop to 3 for a faster pace.</div>${seg("chaos",[[3,"3 min"],[4,"4 min"]],readOnly)}</div>
     <div class="opt"><div class="k">2v2 scoring</div><div class="d">Counting them swings the main table. Tag-Team Trophy keeps 1v1 pure.</div>${seg("twoMode",[["points","Counts in table"],["trophy","Tag-Team Trophy"]],readOnly)}</div>
     <div class="opt"><div class="k">Grand Final halves</div><div class="d">The big one gets longer halves.</div>${seg("finalHalf",[[5,"5 min"],[6,"6 min"]],readOnly)}</div>
-    <div class="opt"><div class="k">Running late?</div><div class="d">${koStarted()?"Locked — the finals have started.":"Skip the Semi — 1st plays 2nd in the Grand Final."}</div>${seg("skipSemi",[["false","Play the Semi"],["true","Skip it"]],readOnly||koStarted())}</div>
+    <div class="opt"><div class="k">Running late?</div><div class="d">${koStarted()?"Locked — the finals have started.":`Skip the Semi — 1st plays 2nd in the Grand Final${four()?", 3rd plays 4th for the Spoon":""}.`}</div>${seg("skipSemi",[["false","Play the Semi"],["true","Skip it"]],readOnly||koStarted())}</div>
   </div></div>
   ${readOnly?"":`<div class="card" style="margin-top:12px"><h3>Reset</h3><p class="note" style="margin:6px 0 10px">Clears every score, club and the finals bracket for everyone. Names and settings stay.</p>
-    ${confirmReset?`<div class="confirm">Wipe all results for all five players? <button class="btn danger sm" data-act="reset-yes">Wipe results</button><button class="btn ghost sm" data-act="reset-no">Cancel</button></div>`:`<button class="btn danger" data-act="reset">Reset results</button>`}
+    ${confirmReset?`<div class="confirm">Wipe all results for all ${FMT.word} players? <button class="btn danger sm" data-act="reset-yes">Wipe results</button><button class="btn ghost sm" data-act="reset-no">Cancel</button></div>`:`<button class="btn danger" data-act="reset">Reset results</button>`}
   </div>`}</section>`;
 }
 
 /* ================= events ================= */
+function wipeResults(){
+  for(const k of Object.keys(M)) writeDoc("matches/"+k, null);
+  M={}; drafts={}; for(const k in editing) delete editing[k]; for(const k in open) delete open[k]; for(const k in step) delete step[k];
+  saveDrafts();
+}
+// match ids are shared between formats, so changing the player count starts from a clean slate
+function setSize(v){
+  if(anyResult() || Object.keys(M).length) wipeResults();
+  patchCfg({size:v, bracket:null});
+  toast(`${v}-player format. ${namesBlank()?"Add names below.":"Check the names and letters."}`);
+}
 function startEdit(id){ const d=M[id]||{}; drafts[id]={h:d.h|0,a:d.a|0,pens:d.pens||null}; editing[id]=d.at||0; }
 function endEdit(id){ delete editing[id]; delete step[id]; }
+
+// finals already played whose line-up comes from the Semi result
+function semiDependents(){ return (four()?["spoon","final"]:["final"]).filter(isDone); }
 
 function confirmResult(id){
   const m=findMatch(id), dr=drafts[id], prev = M[id] ? {...M[id]} : null;
   const wasEdit = !!(prev && prev.done);
   const prevBracket = CFG.bracket;
   const patch = {h:dr.h,a:dr.a,pens:m.type==="ko"&&dr.h===dr.a?dr.pens:null,done:true};
-  // a changed Semi winner invalidates a Grand Final already played
-  let clearedFinal = null;
-  if(id==="semi" && isDone("final")){
-    const oldW = winnerSide(m);
+  // a changed Semi winner invalidates the games it fed: the Grand Final, and in 4-player mode the Wooden Spoon
+  const cleared = {};
+  if(id==="semi"){
     const newW = patch.h>patch.a?"h":patch.a>patch.h?"a":patch.pens;
-    if(oldW!==newW){ clearedFinal = {...M.final}; }
+    if(winnerSide(m)!==newW) for(const k of semiDependents()) cleared[k] = {...M[k]};
   }
   endEdit(id); open[id]=false;
   patchMatch(id, patch);
-  if(clearedFinal) setMatch("final", {at:Date.now()});
+  for(const k in cleared){ const c=cleared[k]; setMatch(k, k==="spoon" ? {forfeit:c.forfeit||null, forfeitSpins:c.forfeitSpins|0, at:Date.now()} : {at:Date.now()}); }
   if(groupDone() && !CFG.bracket) patchCfg({bracket:seedFromTable()});
   announce(`Full time: ${sideNames(m.home)} ${dr.h}, ${sideNames(m.away)} ${dr.a}`);
   toast(`${wasEdit?"Updated":"Full time"}: ${sideNames(m.home)} ${dr.h}–${dr.a} ${sideNames(m.away)}`, {label:"Undo", run:()=>{
     setMatch(id, prev);
-    if(clearedFinal) setMatch("final", clearedFinal);
+    for(const k in cleared) setMatch(k, cleared[k]);
     if(prevBracket===null && CFG.bracket && !koStarted()) patchCfg({bracket:null});
     toast("Result undone.");
   }});
@@ -1119,9 +1178,14 @@ document.addEventListener("click", e=>{
       if(m.type==="solo" && (!d.hClub || !d.aClub)){ toast("Enter both clubs before confirming."); const el=document.getElementById(`club-${id}-${d.hClub?"a":"h"}`); if(el) el.focus(); return; }
       const nx = nextMatch();
       let msg=null, yes="Confirm";
-      if(id==="semi" && isDone("final")){
+      const deps = id==="semi" ? semiDependents() : [];
+      if(deps.length){
         const oldW=winnerSide(m), newW=dr.h>dr.a?"h":dr.a>dr.h?"a":dr.pens;
-        if(oldW!==newW){ msg="This changes who played the Grand Final — its result will be cleared."; yes="Save and clear Final"; }
+        if(oldW!==newW){
+          const names = deps.map(k=>k==="final"?"the Grand Final":"the Wooden Spoon");
+          msg=`This changes who played ${names.join(" and ")} — ${deps.length>1?"their results":"its result"} will be cleared.`;
+          yes = deps.length>1 ? "Save and clear both" : deps[0]==="final" ? "Save and clear Final" : "Save and clear Spoon";
+        }
       }
       if(!msg && !d.done && dr.h===0 && dr.a===0){ msg=`Confirm a 0–0 ${m.type==="ko"?"(decided on pens)":"draw"}?`; yes="Yes, 0–0"; }
       if(!msg && !d.done && nx && nx.id!==id){ msg=`This isn't the match being played now. Save ${dr.h}–${dr.a} anyway?`; yes="Save result"; }
@@ -1153,28 +1217,27 @@ document.addEventListener("click", e=>{
     }
     case "cfg": {
       let v=b.dataset.val; const k=b.dataset.key;
-      if(k==="skipSemi") v = v==="true"; else if(["solo","chaos","finalHalf"].includes(k)) v=+v;
+      if(k==="skipSemi") v = v==="true"; else if(["solo","chaos","finalHalf","size"].includes(k)) v=+v;
       if(CFG[k]===v) break;
+      if(k==="size"){
+        if(anyResult() || CFG.bracket){ pendingCfg={key:k,val:v,msg:`Switch to ${v} players? This wipes every result, club and the finals bracket for everyone.`}; render(); break; }
+        setSize(v); break;
+      }
       if(k==="twoMode" && anyResult()){ pendingCfg={key:k,val:v,msg:`This re-ranks the table${CFG.bracket?" (the locked bracket won't change — re-seed it from Finals if needed)":""}. Change it?`}; render(); break; }
       if(k==="skipSemi" && CFG.bracket){ pendingCfg={key:k,val:v,msg:v?"1st will play 2nd in the Grand Final. Skip the Semi?":"Bring back the Semi between 2nd and 3rd?"}; render(); break; }
       patchCfg({[k]:v}); break;
     }
-    case "cfg-yes": { const p=pendingCfg; pendingCfg=null; if(p) patchCfg({[p.key]:p.val}); break; }
+    case "cfg-yes": { const p=pendingCfg; pendingCfg=null; if(p){ if(p.key==="size") setSize(p.val); else patchCfg({[p.key]:p.val}); } break; }
     case "cfg-no": pendingCfg=null; render(); break;
     case "shuffle": {
       if(anyResult()){ confirmShuffle=true; render(); break; }
-      patchCfg({players:shuffle(CFG.players)}); toast("Letters drawn."); break;
+      patchCfg({players:shuffleActive()}); toast("Letters drawn."); break;
     }
-    case "shuffle-yes": confirmShuffle=false; patchCfg({players:shuffle(CFG.players), bracket:null}); toast("Letters drawn."); break;
+    case "shuffle-yes": confirmShuffle=false; patchCfg({players:shuffleActive(), bracket:null}); toast("Letters drawn."); break;
     case "shuffle-no": confirmShuffle=false; render(); break;
     case "reset": confirmReset=true; render(); break;
     case "reset-no": confirmReset=false; render(); break;
-    case "reset-yes": {
-      confirmReset=false;
-      for(const k of Object.keys(M)) writeDoc("matches/"+k, null);
-      M={}; drafts={}; for(const k in editing) delete editing[k]; for(const k in open) delete open[k]; for(const k in step) delete step[k];
-      saveDrafts(); patchCfg({bracket:null}); toast("All results cleared."); break;
-    }
+    case "reset-yes": confirmReset=false; wipeResults(); patchCfg({bracket:null}); toast("All results cleared."); break;
   }
 });
 $("#sync").addEventListener("click", ()=>{ if(Object.keys(failed).length) retryAll(); });

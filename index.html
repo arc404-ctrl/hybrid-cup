@@ -446,16 +446,15 @@ function canonClub(raw){
 const FORFEITS = ["Buys the next round of snacks & drinks","Aux privileges revoked for the rest of the night","Winner names the loser's fantasy team for a week","Fetches drinks for everyone until the Grand Final ends","Commentates the Grand Final in a terrible accent"];
 
 // players always keeps five name slots; 4-player mode uses the first four
-// 2v2 modifiers: one is spun before each 2v2 (one re-spin allowed). Stored on the match by key.
+// 2v2 modifiers: EA FC's own Kick-Off House Rules. One is spun before each 2v2 (one re-spin), stored on the match by key.
 const MODIFIERS = [
-  {key:"random",   name:"Random Clubs",           desc:"Both teams hit the game's random-team button and keep whatever it gives them."},
-  {key:"opposite", name:"Opposite Picks",         desc:"Each team chooses the club the other team plays as."},
-  {key:"derby",    name:"Same-Club Derby",        desc:"Both teams play as the same club. Home team picks it."},
-  {key:"underdog", name:"Underdog Draft",         desc:"Both teams must pick a club rated 3.5 stars or lower."},
-  {key:"screamer", name:"Screamers Count Double", desc:"Goals from outside the box count as two. Enter the adjusted score."},
-  {key:"silent",   name:"Silent Treatment",       desc:"Teammates can't talk to each other while the ball's in play. Pointing is allowed."},
-  {key:"nosprint", name:"Sprint Ban",             desc:"Nobody touches the sprint button in the first half."},
-  {key:"storm",    name:"Night Storm",            desc:"Night kick-off with the worst weather the match settings allow."},
+  {key:"norules",  name:"No Rules",           desc:"No fouls, no offsides, no cards. Anything goes."},
+  {key:"survival", name:"Survival",           desc:"Every time a team scores, it loses a random outfield player."},
+  {key:"longrange",name:"Long Range",         desc:"Goals from outside the box count double."},
+  {key:"headvol",  name:"Headers & Volleys",  desc:"Only headers and volleys count as goals."},
+  {key:"firstto",  name:"First To",           desc:"First team to the goal target wins. Set the target to 3."},
+  {key:"mystery",  name:"Mystery Ball",       desc:"Each new ball comes with a random boost, and goals can be worth more as the match goes on."},
+  {key:"koth",     name:"King of the Hill",   desc:"Hold the ball in the zone on the pitch to make your next goal worth more."},
 ];
 const modOf = k => MODIFIERS.find(x=>x.key===k) || null;
 const rolling = {};        // match id -> true while this phone's spin animation runs
@@ -800,18 +799,18 @@ function matchCard(m, opts={}){
 function modPanel(m, d, done){
   if(!CFG.mods) return "";
   const mod = modOf(d.mod), spins = d.modSpins|0;
-  if(rolling[m.id]) return `<div class="mod rolling" aria-busy="true"><span class="mod-k">2v2 modifier</span><span class="mod-n" id="modroll-${m.id}">Spinning…</span></div>`;
+  if(rolling[m.id]) return `<div class="mod rolling" aria-busy="true"><span class="mod-k">2v2 House Rule</span><span class="mod-n" id="modroll-${m.id}">Spinning…</span></div>`;
   if(done && !mod) return "";
   const canSpin = !readOnly && !done && !!m.away && spins<2;
-  const btn = canSpin ? `<button class="btn ${mod?"ghost":"chaos"} sm" data-act="mod" data-id="${m.id}" data-key="mod-${m.id}">${mod?"Use the one re-spin":"Spin modifier"}</button>` : "";
-  return `<div class="mod"><div class="row"><div style="flex:1;min-width:0"><span class="mod-k">2v2 modifier${mod&&spins>1&&!done?" · re-spun":""}</span>
-    ${mod?`<span class="mod-n">${esc(mod.name)}</span><span class="mod-d">${esc(mod.desc)}</span>`:`<span class="mod-d">Spin a house rule before kick-off.</span>`}</div>${btn}</div></div>`;
+  const btn = canSpin ? `<button class="btn ${mod?"ghost":"chaos"} sm" data-act="mod" data-id="${m.id}" data-key="mod-${m.id}">${mod?"Use the one re-spin":"Spin House Rule"}</button>` : "";
+  return `<div class="mod"><div class="row"><div style="flex:1;min-width:0"><span class="mod-k">2v2 House Rule${mod&&spins>1&&!done?" · re-spun":""}</span>
+    ${mod?`<span class="mod-n">${esc(mod.name)}</span><span class="mod-d">${esc(mod.desc)}</span>`:`<span class="mod-d">Spin a Kick-Off House Rule before kick-off.</span>`}</div>${btn}</div></div>`;
 }
 
 function spinMod(id){
   const d=M[id]||{};
   let k=pick(MODIFIERS).key; while(d.mod && k===d.mod) k=pick(MODIFIERS).key;
-  const finish = ()=>{ delete rolling[id]; patchMatch(id,{mod:k, modSpins:(d.modSpins|0)+1}); announce(`2v2 modifier: ${modOf(k).name}`); };
+  const finish = ()=>{ delete rolling[id]; patchMatch(id,{mod:k, modSpins:(d.modSpins|0)+1}); announce(`2v2 House Rule: ${modOf(k).name}`); };
   if(matchMedia("(prefers-reduced-motion: reduce)").matches){ finish(); return; }
   rolling[id]=true; render();
   let n=0;
@@ -1121,8 +1120,8 @@ function viewRules(){
         <li><b>2v2s and finals:</b> any club, repeats allowed.</li>
         <li><b>Not in the list?</b> Pick “Other club…” and type it.</li>
       </ul></div>
-    ${CFG.mods?`<div class="card"><h3 style="color:var(--chaos)">2v2 modifiers</h3>
-      <p class="after" style="margin:0 0 10px">Before each 2v2, spin the modifier on the match card. Each 2v2 gets one re-spin if the room votes for it.</p>
+    ${CFG.mods?`<div class="card"><h3 style="color:var(--chaos)">2v2 House Rules</h3>
+      <p class="after" style="margin:0 0 10px">Before each 2v2, spin on the match card, then set it up in the game: <b>Kick-Off → House Rules</b>, and pick the rule that came up. One re-spin per 2v2 if the room votes for it. Enter the score the game shows at full time.</p>
       <ul class="facts">${MODIFIERS.map(x=>`<li><b>${esc(x.name)}.</b> ${esc(x.desc)}</li>`).join("")}</ul></div>`:""}
     <div class="card"><h3>Schedule</h3><ul class="sched">${sched}</ul></div>
     <div class="card"><h3>Finals</h3>
@@ -1153,7 +1152,7 @@ function viewSetup(){
     <div class="opt"><div class="k">1v1 half length</div><div class="d">Four-minute halves keep the night around 2.5 hours.</div>${seg("solo",[[3,"3 min"],[4,"4 min"],[5,"5 min"]],readOnly)}</div>
     <div class="opt"><div class="k">2v2 half length</div><div class="d">Drop to 3 for a faster pace.</div>${seg("chaos",[[3,"3 min"],[4,"4 min"]],readOnly)}</div>
     <div class="opt"><div class="k">2v2 scoring</div><div class="d">Counting them swings the main table. Tag-Team Trophy keeps 1v1 pure.</div>${seg("twoMode",[["points","Counts in table"],["trophy","Tag-Team Trophy"]],readOnly)}</div>
-    <div class="opt"><div class="k">2v2 modifiers</div><div class="d">Spin a random house rule before each 2v2, with one re-spin.</div>${seg("mods",[["true","On"],["false","Off"]],readOnly)}</div>
+    <div class="opt"><div class="k">2v2 House Rules</div><div class="d">Spin one of EA FC's Kick-Off House Rules before each 2v2, with one re-spin.</div>${seg("mods",[["true","On"],["false","Off"]],readOnly)}</div>
     <div class="opt"><div class="k">Grand Final halves</div><div class="d">The big one gets longer halves.</div>${seg("finalHalf",[[5,"5 min"],[6,"6 min"]],readOnly)}</div>
     <div class="opt"><div class="k">Running late?</div><div class="d">${koStarted()?"Locked — the finals have started.":`Skip the Semi — 1st plays 2nd in the Grand Final${four()?", 3rd plays 4th for the Spoon":""}.`}</div>${seg("skipSemi",[["false","Play the Semi"],["true","Skip it"]],readOnly||koStarted())}</div>
   </div></div>

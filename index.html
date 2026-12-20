@@ -263,6 +263,12 @@ tr.z4 td.pos, tr.z5 td.pos{color:var(--loss)}
 .provisional .tn{font-size:22px}
 .forfeit{margin-top:12px;padding:12px;border-radius:10px;background:rgba(255,122,107,.08);border:1px solid rgba(255,122,107,.45);font-size:14px}
 .forfeit b{color:var(--loss)}
+.mod{margin-top:12px;padding:12px;border-radius:10px;background:var(--chaos-wash);border:1px dashed rgba(255,79,139,.6);font-size:14px}
+.mod .mod-k{font:700 11px/1 var(--body);letter-spacing:.08em;text-transform:uppercase;color:var(--chaos)}
+.mod .mod-n{display:block;margin-top:6px;font:800 20px/1.1 var(--display);text-transform:uppercase;color:var(--chalk);letter-spacing:.02em}
+.mod .mod-d{display:block;margin-top:4px;color:var(--mute)}
+.mod .row{align-items:flex-end}
+.mod.rolling .mod-n{color:var(--chaos)}
 .notice{margin-top:14px;padding:12px 14px;border-radius:12px;border:1px solid var(--warn);background:rgba(255,181,71,.07);font-size:14px}
 
 /* ---------- setup ---------- */
@@ -440,7 +446,21 @@ function canonClub(raw){
 const FORFEITS = ["Buys the next round of snacks & drinks","Aux privileges revoked for the rest of the night","Winner names the loser's fantasy team for a week","Fetches drinks for everyone until the Grand Final ends","Commentates the Grand Final in a terrible accent"];
 
 // players always keeps five name slots; 4-player mode uses the first four
-const DEFAULT_CFG = {size:4, players:["","","","",""], solo:4, chaos:3, finalHalf:6, twoMode:"points", skipSemi:false, bracket:null};
+// 2v2 modifiers: one is spun before each 2v2 (one re-spin allowed). Stored on the match by key.
+const MODIFIERS = [
+  {key:"random",   name:"Random Clubs",           desc:"Both teams hit the game's random-team button and keep whatever it gives them."},
+  {key:"opposite", name:"Opposite Picks",         desc:"Each team chooses the club the other team plays as."},
+  {key:"derby",    name:"Same-Club Derby",        desc:"Both teams play as the same club. Home team picks it."},
+  {key:"underdog", name:"Underdog Draft",         desc:"Both teams must pick a club rated 3.5 stars or lower."},
+  {key:"screamer", name:"Screamers Count Double", desc:"Goals from outside the box count as two. Enter the adjusted score."},
+  {key:"silent",   name:"Silent Treatment",       desc:"Teammates can't talk to each other while the ball's in play. Pointing is allowed."},
+  {key:"nosprint", name:"Sprint Ban",             desc:"Nobody touches the sprint button in the first half."},
+  {key:"storm",    name:"Night Storm",            desc:"Night kick-off with the worst weather the match settings allow."},
+];
+const modOf = k => MODIFIERS.find(x=>x.key===k) || null;
+const rolling = {};        // match id -> true while this phone's spin animation runs
+
+const DEFAULT_CFG = {size:4, players:["","","","",""], solo:4, chaos:3, finalHalf:6, twoMode:"points", skipSemi:false, mods:true, bracket:null};
 
 const ICON_PLUS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`;
 const ICON_MINUS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>`;
@@ -745,7 +765,7 @@ function matchCard(m, opts={}){
     <div class="match-head">${kindLabel(m)}${opts.hero?"":`<h3>${esc(m.slot)}</h3>`}${done?`<span class="ft">FT</span>`:""}
       <span class="meta">${d.done&&d.at?`Saved ${esc(clock(d.at))}`:`${m.type==="chaos"?CFG.chaos:m.id==="final"?CFG.finalHalf:CFG.solo}-min halves`}</span></div>
     ${m.note&&!opts.hero?`<p class="knote">${esc(m.note)}</p>`:""}
-    <div class="teams">${team("h")}${team("a")}</div>`;
+    <div class="teams">${team("h")}${team("a")}</div>${m.type==="chaos"?modPanel(m,d,done):""}`;
   html += `<div class="match-foot">`;
   if(failed["matches/"+m.id]!==undefined) html += `<span class="errline">This result didn't save.</span><button class="btn sm" data-act="retry">Retry</button><span class="spacer"></span>`;
   if(isEditing && d.at && d.at!==editing[m.id]) html += `<p class="warnline" style="width:100%;margin:0">Someone just updated this match on another phone. Check the score before saving.</p>`;
@@ -775,6 +795,31 @@ function matchCard(m, opts={}){
   }
   html += `</div></article>`;
   return html;
+}
+
+function modPanel(m, d, done){
+  if(!CFG.mods) return "";
+  const mod = modOf(d.mod), spins = d.modSpins|0;
+  if(rolling[m.id]) return `<div class="mod rolling" aria-busy="true"><span class="mod-k">2v2 modifier</span><span class="mod-n" id="modroll-${m.id}">Spinning…</span></div>`;
+  if(done && !mod) return "";
+  const canSpin = !readOnly && !done && !!m.away && spins<2;
+  const btn = canSpin ? `<button class="btn ${mod?"ghost":"chaos"} sm" data-act="mod" data-id="${m.id}" data-key="mod-${m.id}">${mod?"Use the one re-spin":"Spin modifier"}</button>` : "";
+  return `<div class="mod"><div class="row"><div style="flex:1;min-width:0"><span class="mod-k">2v2 modifier${mod&&spins>1&&!done?" · re-spun":""}</span>
+    ${mod?`<span class="mod-n">${esc(mod.name)}</span><span class="mod-d">${esc(mod.desc)}</span>`:`<span class="mod-d">Spin a house rule before kick-off.</span>`}</div>${btn}</div></div>`;
+}
+
+function spinMod(id){
+  const d=M[id]||{};
+  let k=pick(MODIFIERS).key; while(d.mod && k===d.mod) k=pick(MODIFIERS).key;
+  const finish = ()=>{ delete rolling[id]; patchMatch(id,{mod:k, modSpins:(d.modSpins|0)+1}); announce(`2v2 modifier: ${modOf(k).name}`); };
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches){ finish(); return; }
+  rolling[id]=true; render();
+  let n=0;
+  const t=setInterval(()=>{
+    const el=document.getElementById("modroll-"+id);
+    if(el) el.textContent = MODIFIERS[n++ % MODIFIERS.length].name;
+    if(n>=12){ clearInterval(t); finish(); }
+  }, 75);
 }
 
 function clubSlot(m, d, side, done){
@@ -811,7 +856,8 @@ function fixtureRow(m, cur){
   if(cur) act=`<span class="now">Playing now</span>`;
   else if(readOnly || !canEditMatch(m)) act="";
   else act=`<button class="btn ghost sm" data-act="openrow" data-id="${m.id}">${d&&d.done?"Edit":"Enter result"}</button>`;
-  const extra = m.type==="chaos" ? `<small>${m.comm!=null?`${esc(nm(m.comm))} sits out`:"All four play"}</small>` : (d&&d.done&&(d.hClub||d.aClub)?`<small>${esc(d.hClub||"?")} vs ${esc(d.aClub||"?")}</small>`:"");
+  const mn = m.type==="chaos" && CFG.mods && d && modOf(d.mod);
+  const extra = m.type==="chaos" ? `<small>${m.comm!=null?`${esc(nm(m.comm))} sits out`:"All four play"}${mn?` · <span style="color:var(--chaos)">${esc(mn.name)}</span>`:""}</small>` : (d&&d.done&&(d.hClub||d.aClub)?`<small>${esc(d.hClub||"?")} vs ${esc(d.aClub||"?")}</small>`:"");
   return `<li class="fx">${kindLabel(m)}<span class="fx-names">${nameHtml("h")} <span class="vs">vs</span> ${nameHtml("a")}${extra}</span>${score}${act}</li>`;
 }
 
@@ -1075,6 +1121,9 @@ function viewRules(){
         <li><b>2v2s and finals:</b> any club, repeats allowed.</li>
         <li><b>Not in the list?</b> Pick “Other club…” and type it.</li>
       </ul></div>
+    ${CFG.mods?`<div class="card"><h3 style="color:var(--chaos)">2v2 modifiers</h3>
+      <p class="after" style="margin:0 0 10px">Before each 2v2, spin the modifier on the match card. Each 2v2 gets one re-spin if the room votes for it.</p>
+      <ul class="facts">${MODIFIERS.map(x=>`<li><b>${esc(x.name)}.</b> ${esc(x.desc)}</li>`).join("")}</ul></div>`:""}
     <div class="card"><h3>Schedule</h3><ul class="sched">${sched}</ul></div>
     <div class="card"><h3>Finals</h3>
       <p class="after" style="margin:0 0 10px">After the last group game the bracket locks from the table. Played in this order:</p>
@@ -1104,6 +1153,7 @@ function viewSetup(){
     <div class="opt"><div class="k">1v1 half length</div><div class="d">Four-minute halves keep the night around 2.5 hours.</div>${seg("solo",[[3,"3 min"],[4,"4 min"],[5,"5 min"]],readOnly)}</div>
     <div class="opt"><div class="k">2v2 half length</div><div class="d">Drop to 3 for a faster pace.</div>${seg("chaos",[[3,"3 min"],[4,"4 min"]],readOnly)}</div>
     <div class="opt"><div class="k">2v2 scoring</div><div class="d">Counting them swings the main table. Tag-Team Trophy keeps 1v1 pure.</div>${seg("twoMode",[["points","Counts in table"],["trophy","Tag-Team Trophy"]],readOnly)}</div>
+    <div class="opt"><div class="k">2v2 modifiers</div><div class="d">Spin a random house rule before each 2v2, with one re-spin.</div>${seg("mods",[["true","On"],["false","Off"]],readOnly)}</div>
     <div class="opt"><div class="k">Grand Final halves</div><div class="d">The big one gets longer halves.</div>${seg("finalHalf",[[5,"5 min"],[6,"6 min"]],readOnly)}</div>
     <div class="opt"><div class="k">Running late?</div><div class="d">${koStarted()?"Locked — the finals have started.":`Skip the Semi — 1st plays 2nd in the Grand Final${four()?", 3rd plays 4th for the Spoon":""}.`}</div>${seg("skipSemi",[["false","Play the Semi"],["true","Skip it"]],readOnly||koStarted())}</div>
   </div></div>
@@ -1206,6 +1256,7 @@ document.addEventListener("click", e=>{
       toast("Result cleared.", {label:"Undo", run:()=>setMatch(id, prev)});
       break;
     }
+    case "mod": if(!rolling[id]) spinMod(id); break;
     case "forfeit": { const d=M.spoon||{}; let f=pick(FORFEITS); while(d.forfeit && f===d.forfeit) f=pick(FORFEITS); patchMatch("spoon",{forfeit:f,forfeitSpins:(d.forfeitSpins|0)+1}); break; }
     case "lock": patchCfg({bracket:seedFromTable()}); toast("Bracket locked. On to the finals."); break;
     case "reseed": confirmReseed=true; render(); break;
@@ -1217,7 +1268,7 @@ document.addEventListener("click", e=>{
     }
     case "cfg": {
       let v=b.dataset.val; const k=b.dataset.key;
-      if(k==="skipSemi") v = v==="true"; else if(["solo","chaos","finalHalf","size"].includes(k)) v=+v;
+      if(k==="skipSemi" || k==="mods") v = v==="true"; else if(["solo","chaos","finalHalf","size"].includes(k)) v=+v;
       if(CFG[k]===v) break;
       if(k==="size"){
         if(anyResult() || CFG.bracket){ pendingCfg={key:k,val:v,msg:`Switch to ${v} players? This wipes every result, club and the finals bracket for everyone.`}; render(); break; }
